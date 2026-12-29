@@ -1,0 +1,11 @@
+{
+  "rewrites": [
+    { "source": "/auth", "destination": "/index.html" },
+    { "source": "/social", "destination": "/index.html" },
+    { "source": "/galactica", "destination": "/index.html" },
+    { "source": "/marketplace", "destination": "/index.html" },
+    { "source": "/hardware", "destination": "/index.html" },
+    { "source": "/mensajes", "destination": "/index.html" },
+    { "source": "/perfil/:handle", "destination": "/index.html" }
+  ]
+}
