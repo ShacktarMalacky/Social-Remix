@@ -1,3 +1,5 @@
+import { GoogleGenAI } from "@google/genai";
+
 type ApiRequest = { method?: string };
 type ApiResponse = {
   setHeader(name: string, value: string): void;
@@ -5,52 +7,75 @@ type ApiResponse = {
   json(body: unknown): void;
 };
 
-const headlines = [
-  {
-    id: "pulse-fallback-1",
-    title: "Quantum Neural Chip Sets 1,000-Qubit Coherence Record in Cybernetics Test",
-    category: "QUANTUM & TECH",
-    summary: "Researchers report progress in quantum stability and neural computing architectures.",
-    timeAgo: "18m ago",
-    impactScore: 98,
-    source: "Quantum Tech Journal",
-    sourceUrl: "https://news.google.com/search?q=quantum+computing+neural+breakthrough"
-  },
-  {
-    id: "pulse-fallback-2",
-    title: "Generative Multimodal Models Advance Spatial Streaming",
-    category: "AI & NEURAL",
-    summary: "New multimodal systems are improving interactive spatial simulations and streaming.",
-    timeAgo: "42m ago",
-    impactScore: 96,
-    source: "AI Tech Review",
-    sourceUrl: "https://news.google.com/search?q=generative+multimodal+ai+models"
-  },
-  {
-    id: "pulse-fallback-3",
-    title: "Biomorphic Cybernetic Exoskeletons Advance Personal Mobility",
-    category: "ROBOTICS",
-    summary: "Robotics research continues to develop wearable systems for assisted mobility.",
-    timeAgo: "1h ago",
-    impactScore: 94,
-    source: "Robotics World",
-    sourceUrl: "https://news.google.com/search?q=cybernetic+exoskeletons"
-  }
-];
-
-export default function handler(req: ApiRequest, res: ApiResponse) {
-  res.setHeader("Cache-Control", "public, s-maxage=120, stale-while-revalidate=300");
+export default async function handler(req: ApiRequest, res: ApiResponse) {
   if (req.method !== "GET") {
     res.setHeader("Allow", "GET");
     return res.status(405).json({ error: "Method not allowed" });
   }
-  return res.status(200).json({
-    success: true,
-    grounded: false,
-    updatedAt: new Date().toISOString(),
-    searchQueries: [],
-    sources: [{ uri: "https://news.google.com", title: "Google News" }],
-    headlines,
-    notice: "Contenido de respaldo. La búsqueda de noticias en tiempo real requiere configurar GEMINI_API_KEY."
-  });
+
+  const apiKey = process.env.GEMINI_API_KEY;
+  if (!apiKey) {
+    res.setHeader("Cache-Control", "no-store");
+    return res.status(503).json({
+      success: false,
+      grounded: false,
+      headlines: [],
+      error: "NEWS_PROVIDER_NOT_CONFIGURED",
+      notice: "El flujo de noticias está desactivado hasta configurar GEMINI_API_KEY en Vercel."
+    });
+  }
+
+  try {
+    const ai = new GoogleGenAI({ apiKey });
+    const response = await ai.models.generateContent({
+      model: "gemini-3.6-flash",
+      contents: "Use Google Search grounding to find 6 verifiable technology, AI, quantum computing, robotics, or digital society headlines published in the last 48 hours. Return only a JSON array. Each item must contain title (under 75 characters), category, summary, timeAgo, and source. Do not invent headlines or publication times.",
+      config: { tools: [{ googleSearch: {} }] }
+    });
+
+    const rawText = response.text || "";
+    const match = rawText.match(/\[[\s\S]*\]/);
+    const items = JSON.parse(match?.[0] || rawText);
+    if (!Array.isArray(items) || items.length === 0) {
+      throw new Error("The grounded search returned no usable headlines.");
+    }
+
+    const candidate = response.candidates?.[0];
+    const chunks = candidate?.groundingMetadata?.groundingChunks || [];
+    const sources = chunks
+      .map((chunk: any) => ({
+        uri: chunk.web?.uri || "",
+        title: chunk.web?.title || "Fuente web"
+      }))
+      .filter((source: { uri: string }) => source.uri);
+
+    if (sources.length === 0) {
+      throw new Error("The response did not include verifiable grounding sources.");
+    }
+
+    res.setHeader("Cache-Control", "public, s-maxage=180, stale-while-revalidate=300");
+    return res.status(200).json({
+      success: true,
+      grounded: true,
+      updatedAt: new Date().toISOString(),
+      searchQueries: candidate?.groundingMetadata?.webSearchQueries || [],
+      sources,
+      headlines: items.map((item: any, index: number) => ({
+        ...item,
+        id: item.id || `pulse-${Date.now()}-${index}`,
+        sourceUrl: sources[index % sources.length].uri,
+        sourceTitle: sources[index % sources.length].title
+      }))
+    });
+  } catch (error) {
+    console.error("Global Elite Pulse provider error:", error);
+    res.setHeader("Cache-Control", "no-store");
+    return res.status(502).json({
+      success: false,
+      grounded: false,
+      headlines: [],
+      error: "NEWS_PROVIDER_FAILED",
+      notice: "No fue posible obtener noticias verificadas. Intenta de nuevo más tarde."
+    });
+  }
 }
